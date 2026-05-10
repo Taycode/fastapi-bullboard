@@ -1,11 +1,152 @@
-<!-- fastapi-bullboard dashboard template — Phase 4 -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>{{ title }} | fastapi-bullboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ title }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="static/main.css" />
 </head>
 <body>
-  <p>Dashboard coming in Phase 4.</p>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="header-brand">
+      <svg class="header-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="3" y="3" width="8" height="8" rx="1.5" fill="#6366f1"/>
+        <rect x="13" y="3" width="8" height="8" rx="1.5" fill="#6366f1" opacity="0.6"/>
+        <rect x="3" y="13" width="8" height="8" rx="1.5" fill="#6366f1" opacity="0.6"/>
+        <rect x="13" y="13" width="8" height="8" rx="1.5" fill="#6366f1" opacity="0.3"/>
+      </svg>
+      <span class="header-title">{{ title }}</span>
+    </div>
+    <div class="header-right">
+      <div class="redis-badge" id="redis-badge">
+        <span class="redis-dot" id="redis-dot"></span>
+        <span id="redis-label">Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Layout -->
+  <div class="layout">
+
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-label">Queues</span>
+        <span class="sidebar-count" id="queue-count">0</span>
+      </div>
+      <div class="queue-list" id="queue-list">
+        <!-- Rendered by JS -->
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <span>Loading queues…</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main panel -->
+    <main class="main" id="main">
+
+      <!-- Empty state (no queue selected) -->
+      <div class="empty-state" id="empty-state">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="8" y="16" width="48" height="36" rx="4" stroke="#2a2d3e" stroke-width="2"/>
+          <path d="M8 24h48" stroke="#2a2d3e" stroke-width="2"/>
+          <rect x="16" y="32" width="12" height="4" rx="2" fill="#2a2d3e"/>
+          <rect x="16" y="40" width="20" height="4" rx="2" fill="#2a2d3e"/>
+        </svg>
+        <p>Select a queue from the sidebar</p>
+      </div>
+
+      <!-- Queue panel (shown when a queue is selected) -->
+      <div class="queue-panel" id="queue-panel" style="display:none">
+
+        <!-- Queue header -->
+        <div class="panel-header">
+          <div class="panel-header-left">
+            <h2 class="panel-title" id="panel-title"></h2>
+            <span class="panel-desc" id="panel-desc"></span>
+          </div>
+          <div class="panel-header-right" id="panel-actions">
+            <!-- Pause / resume rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Count pills -->
+        <div class="count-pills" id="count-pills">
+          <!-- Rendered by JS -->
+        </div>
+
+        <!-- Tab bar -->
+        <div class="tab-bar" id="tab-bar">
+          <button class="tab active" data-status="waiting"  id="tab-waiting">Waiting</button>
+          <button class="tab"        data-status="active"   id="tab-active">Active</button>
+          <button class="tab"        data-status="completed" id="tab-completed">Completed</button>
+          <button class="tab"        data-status="failed"   id="tab-failed">Failed</button>
+          <button class="tab"        data-status="delayed"  id="tab-delayed">Delayed</button>
+        </div>
+
+        <!-- Bulk actions -->
+        <div class="bulk-actions" id="bulk-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-retry-all">↺ Retry All</button>
+          <button class="btn btn-ghost btn-sm" id="btn-clean">🗑 Clean</button>
+        </div>
+
+        <!-- Job table -->
+        <div class="table-wrap" id="table-wrap">
+          <table class="job-table" id="job-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Data</th>
+                <th>Attempts</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="job-tbody">
+              <!-- Rendered by JS -->
+            </tbody>
+          </table>
+          <div class="table-empty" id="table-empty" style="display:none">
+            No jobs in this status.
+          </div>
+        </div>
+
+        <!-- Pagination -->
+        <div class="pagination" id="pagination">
+          <button class="btn btn-ghost btn-sm" id="btn-prev">← Prev</button>
+          <span class="pagination-info" id="pagination-info"></span>
+          <button class="btn btn-ghost btn-sm" id="btn-next">Next →</button>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Job detail panel (slides in from right) -->
+  <div class="detail-overlay" id="detail-overlay"></div>
+  <aside class="detail-panel" id="detail-panel">
+    <div class="detail-header">
+      <div>
+        <h3 class="detail-title" id="detail-title"></h3>
+        <span class="detail-id" id="detail-id"></span>
+      </div>
+      <button class="btn-close" id="btn-close-detail" aria-label="Close">✕</button>
+    </div>
+    <div class="detail-body" id="detail-body">
+      <!-- Rendered by JS -->
+    </div>
+  </aside>
+
+  <!-- Toast notification -->
+  <div class="toast" id="toast"></div>
+
+  <script src="static/app.js"></script>
 </body>
 </html>
