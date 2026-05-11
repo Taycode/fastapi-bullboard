@@ -1,32 +1,24 @@
 /* ================================================================
-   fastapi-bullboard — Dashboard JS
-   Vanilla JS SPA: no framework, no build step.
+   fastapi-bullboard — Dashboard JS v2
+   Card-based jobs, progress bars, collapsible JSON, modals
    ================================================================ */
 
-// ── State ────────────────────────────────────────────────────────
 const state = {
   queues: [],
-  selectedQueue: null,   // queue name string
+  selectedQueue: null,
   selectedStatus: 'waiting',
   page: 1,
   pageSize: 20,
   jobs: [],
-  selectedJob: null,
+  expandedJobs: new Set(),
 };
 
-const BASE = (function detectBase() {
-  // The dashboard HTML is served at these sub-app routes:
-  //   {mount}/                      → root
-  //   {mount}/queue/{name}          → queue view
-  //   {mount}/queue/{name}/{job_id} → job view
-  // Strip those known suffixes from the current pathname to get the mount prefix.
+const BASE = (() => {
   const path = window.location.pathname.replace(/\/$/, '');
-  return path
-    .replace(/\/queue\/[^/]+\/[^/]+$/, '')
-    .replace(/\/queue\/[^/]+$/, '');
+  return path.replace(/\/queue\/[^/]+\/[^/]+$/, '').replace(/\/queue\/[^/]+$/, '');
 })();
 
-// ── API helper ───────────────────────────────────────────────────
+// ── API ──────────────────────────────────────────────────────────
 async function api(path, opts = {}) {
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
@@ -39,11 +31,10 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
-// ── Time formatter ───────────────────────────────────────────────
+// ── Formatters ───────────────────────────────────────────────────
 function fmtTime(ms) {
   if (!ms) return '—';
-  const d = new Date(ms);
-  return d.toLocaleString(undefined, {
+  return new Date(ms).toLocaleString(undefined, {
     month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
@@ -52,297 +43,387 @@ function fmtTime(ms) {
 function timeAgo(ms) {
   if (!ms) return '—';
   const diff = Date.now() - ms;
+  if (diff < 1000)   return 'just now';
   if (diff < 60000)  return `${Math.floor(diff / 1000)}s ago`;
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  return `${Math.floor(diff / 3600000)}h ago`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+  return `${Math.floor(diff / 86400000)}d ago`;
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
 }
 
 // ── Toast ────────────────────────────────────────────────────────
-let toastTimer;
 function toast(msg, type = 'info') {
-  const el = document.getElementById('toast');
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
   el.textContent = msg;
-  el.className = `toast show ${type}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = 'toast'; }, 3000);
+  container.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 200); }, 3000);
 }
 
 // ── Sidebar ──────────────────────────────────────────────────────
-function renderSidebar() {
+function renderSidebar(filter = '') {
   const list = document.getElementById('queue-list');
+  const filtered = filter
+    ? state.queues.filter(q => q.name.toLowerCase().includes(filter.toLowerCase()))
+    : state.queues;
+
   document.getElementById('queue-count').textContent = state.queues.length;
 
-  if (!state.queues.length) {
-    list.innerHTML = '<div class="loading-state"><span>No queues registered.</span></div>';
+  if (!filtered.length) {
+    list.innerHTML = `<div class="loading-state"><span>${filter ? 'No matching queues' : 'No queues registered'}</span></div>`;
     return;
   }
 
-  list.innerHTML = state.queues.map(q => {
-    const isActive = q.name === state.selectedQueue;
-    const isPaused = q.is_paused;
+  list.innerHTML = filtered.map(q => {
     const c = q.counts;
+    const total = c.waiting + c.active + c.completed + c.failed + c.delayed + (c.paused || 0);
+    const isSelected = q.name === state.selectedQueue;
+    const isPaused = q.is_paused;
 
-    const badges = [];
-    if (c.waiting)   badges.push(`<span class="badge badge-waiting"  data-key="${q.name}-waiting">${c.waiting}</span>`);
-    if (c.active)    badges.push(`<span class="badge badge-active"   data-key="${q.name}-active">${c.active}</span>`);
-    if (c.failed)    badges.push(`<span class="badge badge-failed"   data-key="${q.name}-failed">${c.failed}</span>`);
-    if (c.delayed)   badges.push(`<span class="badge badge-delayed"  data-key="${q.name}-delayed">${c.delayed}</span>`);
+    // Build progress bar segments
+    const bars = [];
+    if (total > 0) {
+      if (c.waiting)   bars.push(`<span class="bar-waiting" style="width:${(c.waiting/total)*100}%"></span>`);
+      if (c.active)    bars.push(`<span class="bar-active" style="width:${(c.active/total)*100}%"></span>`);
+      if (c.completed) bars.push(`<span class="bar-completed" style="width:${(c.completed/total)*100}%"></span>`);
+      if (c.failed)    bars.push(`<span class="bar-failed" style="width:${(c.failed/total)*100}%"></span>`);
+      if (c.delayed)   bars.push(`<span class="bar-delayed" style="width:${(c.delayed/total)*100}%"></span>`);
+    }
 
     return `
-      <div class="queue-item ${isActive ? 'active' : ''}" onclick="selectQueue('${q.name}')">
-        <div class="queue-item-top">
-          <span class="queue-name">${q.display_name}</span>
-          <div class="queue-badges">${badges.join('')}</div>
+      <div class="queue-item ${isSelected ? 'selected' : ''}" onclick="selectQueue('${q.name}')">
+        <div class="qi-top">
+          <span class="qi-name">${escapeHtml(q.display_name)}</span>
+          <span class="qi-total">${total}</span>
         </div>
-        ${q.description ? `<span class="queue-desc">${q.description}</span>` : ''}
-        <div class="queue-item-bottom">
-          <span class="queue-status ${isPaused ? 'paused' : ''}">
-            <span class="dot"></span>
-            ${isPaused ? 'Paused' : 'Running'}
-          </span>
-          ${q.read_only ? '<span class="readonly-tag">read-only</span>' : ''}
+        <div class="qi-bar">${bars.join('')}</div>
+        <div class="qi-meta">
+          <span class="dot ${isPaused ? 'paused' : ''}"></span>
+          <span>${isPaused ? 'Paused' : 'Running'}</span>
+          ${q.read_only ? '<span class="qi-tag">read-only</span>' : ''}
+          ${q.description ? `<span style="margin-left:auto">${escapeHtml(q.description)}</span>` : ''}
         </div>
       </div>
     `;
   }).join('');
 }
 
-// ── Count pills ──────────────────────────────────────────────────
-function renderCountPills(queue) {
-  const c = queue.counts;
-  const statuses = [
-    { key: 'waiting',   label: 'Waiting',   val: c.waiting },
-    { key: 'active',    label: 'Active',    val: c.active },
-    { key: 'completed', label: 'Completed', val: c.completed },
-    { key: 'failed',    label: 'Failed',    val: c.failed },
-    { key: 'delayed',   label: 'Delayed',   val: c.delayed },
-    { key: 'paused',    label: 'Paused',    val: c.paused },
-  ];
+// ── Queue header ─────────────────────────────────────────────────
+function renderQueueHeader(queue) {
+  document.getElementById('queue-title').textContent = queue.display_name;
+  document.getElementById('queue-desc').textContent = queue.description || '';
 
-  document.getElementById('count-pills').innerHTML = statuses.map(s => `
-    <div class="count-pill ${s.key} ${state.selectedStatus === s.key ? 'selected' : ''}"
-         onclick="selectTab('${s.key}')">
-      <span class="pill-num" id="pill-${s.key}">${s.val}</span>
-      <span>${s.label}</span>
-    </div>
-  `).join('');
-}
+  const pausedBadge = document.getElementById('queue-paused-badge');
+  const roBadge = document.getElementById('queue-ro-badge');
+  pausedBadge.style.display = queue.is_paused ? 'inline' : 'none';
+  roBadge.style.display = queue.read_only ? 'inline' : 'none';
 
-// ── Panel header ─────────────────────────────────────────────────
-function renderPanelHeader(queue) {
-  document.getElementById('panel-title').textContent = queue.display_name;
-  document.getElementById('panel-desc').textContent = queue.description || '';
-
-  const actions = document.getElementById('panel-actions');
+  const actions = document.getElementById('queue-header-actions');
   if (queue.read_only) {
-    actions.innerHTML = '<span class="readonly-tag" style="padding:6px 10px">read-only</span>';
+    actions.innerHTML = '';
   } else if (queue.is_paused) {
-    actions.innerHTML = `<button class="btn btn-ghost btn-sm" onclick="resumeQueue('${queue.name}')">▶ Resume</button>`;
+    actions.innerHTML = `<button class="btn btn-sm" onclick="resumeQueue('${queue.name}')">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>Resume
+    </button>`;
   } else {
-    actions.innerHTML = `<button class="btn btn-ghost btn-sm" onclick="pauseQueue('${queue.name}')">⏸ Pause</button>`;
+    actions.innerHTML = `<button class="btn btn-sm" onclick="pauseQueue('${queue.name}')">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>Pause
+    </button>`;
   }
 }
 
-// ── Tab bar ──────────────────────────────────────────────────────
-function updateTabBar() {
-  document.querySelectorAll('.tab').forEach(t => {
-    t.classList.toggle('active', t.dataset.status === state.selectedStatus);
-  });
-}
+// ── Progress bar ─────────────────────────────────────────────────
+function renderProgressBar(queue) {
+  const c = queue.counts;
+  const total = c.waiting + c.active + c.completed + c.failed + c.delayed + (c.paused || 0);
+  const bar = document.getElementById('progress-bar');
+  const legend = document.getElementById('progress-legend');
 
-// ── Job table ────────────────────────────────────────────────────
-function renderJobTable() {
-  const tbody = document.getElementById('job-tbody');
-  const empty = document.getElementById('table-empty');
-  const table = document.getElementById('job-table');
-
-  if (!state.jobs.length) {
-    table.style.display = 'none';
-    empty.style.display = 'block';
+  if (total === 0) {
+    bar.innerHTML = '';
+    legend.innerHTML = '<span class="legend-item" style="color:var(--text-muted)">No jobs</span>';
     return;
   }
 
-  table.style.display = 'table';
+  const segments = [
+    { key: 'waiting',   val: c.waiting,   label: 'Waiting' },
+    { key: 'active',    val: c.active,    label: 'Active' },
+    { key: 'completed', val: c.completed, label: 'Completed' },
+    { key: 'failed',    val: c.failed,    label: 'Failed' },
+    { key: 'delayed',   val: c.delayed,   label: 'Delayed' },
+    { key: 'paused',    val: c.paused||0, label: 'Paused' },
+  ].filter(s => s.val > 0);
+
+  bar.innerHTML = segments.map(s =>
+    `<span class="pb-${s.key}" style="width:${(s.val/total)*100}%" title="${s.label}: ${s.val}"></span>`
+  ).join('');
+
+  legend.innerHTML = segments.map(s =>
+    `<span class="legend-item"><span class="legend-dot ${s.key}"></span>${s.label}: ${s.val}</span>`
+  ).join('');
+}
+
+// ── Status tabs ──────────────────────────────────────────────────
+function updateStatusTabs(queue) {
+  const c = queue.counts;
+  document.getElementById('tc-waiting').textContent = c.waiting;
+  document.getElementById('tc-active').textContent = c.active;
+  document.getElementById('tc-completed').textContent = c.completed;
+  document.getElementById('tc-failed').textContent = c.failed;
+  document.getElementById('tc-delayed').textContent = c.delayed;
+
+  document.querySelectorAll('.status-tab').forEach(tab => {
+    tab.classList.toggle('active', tab.dataset.status === state.selectedStatus);
+  });
+}
+
+// ── Toolbar ──────────────────────────────────────────────────────
+function renderToolbar(queue) {
+  const total = queue.counts[state.selectedStatus] || 0;
+  document.getElementById('toolbar-info').textContent =
+    `${total} ${state.selectedStatus} job${total !== 1 ? 's' : ''}`;
+
+  const actions = document.getElementById('toolbar-actions');
+  if (queue.read_only) {
+    actions.innerHTML = '';
+    return;
+  }
+
+  const isFailed = state.selectedStatus === 'failed';
+  actions.innerHTML = `
+    ${isFailed ? `<button class="btn btn-sm" onclick="confirmAction('Retry all failed jobs?', retryAll)">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1,4 1,10 7,10"/><path d="M3.51 15a9 9 0 105.64-11.36L1 10"/></svg>Retry All
+    </button>` : ''}
+    <button class="btn btn-sm" onclick="confirmAction('Clean all ${state.selectedStatus} jobs?', cleanQueue)">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3,6 5,6 21,6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>Clean
+    </button>
+  `;
+}
+
+// ── Job cards ────────────────────────────────────────────────────
+function renderJobCards() {
+  const container = document.getElementById('job-cards');
+  const empty = document.getElementById('jobs-empty');
+
+  if (!state.jobs.length) {
+    container.innerHTML = '';
+    container.style.display = 'none';
+    empty.style.display = 'flex';
+    return;
+  }
+
+  container.style.display = 'flex';
   empty.style.display = 'none';
 
-  tbody.innerHTML = state.jobs.map(job => {
-    const dataPreview = JSON.stringify(job.data).slice(0, 80);
-    const hasStacktrace = job.stacktrace && job.stacktrace.length;
+  container.innerHTML = state.jobs.map(job => {
+    const expanded = state.expandedJobs.has(job.id);
+    const dataStr = JSON.stringify(job.data, null, 2);
+    const optsStr = job.opts && Object.keys(job.opts).length ? JSON.stringify(job.opts, null, 2) : null;
+    const queue = state.queues.find(q => q.name === state.selectedQueue);
+    const isReadOnly = queue?.read_only;
+
     return `
-      <tr class="job-row" onclick="openJob('${job.id}')">
-        <td><span class="job-id">#${job.id}</span></td>
-        <td><span class="job-name">${job.name}</span></td>
-        <td><span class="job-data-preview">${dataPreview}</span></td>
-        <td><span class="job-attempts">${job.attempts_made}</span></td>
-        <td><span class="job-time" title="${fmtTime(job.timestamp)}">${timeAgo(job.timestamp)}</span></td>
-        <td>
-          <div class="job-actions">
-            ${!state.queues.find(q => q.name === state.selectedQueue)?.read_only
-              ? `<button class="btn-icon" title="Retry" onclick="event.stopPropagation(); retryJob('${job.id}')">↺</button>`
-              : ''}
+      <div class="job-card ${expanded ? 'expanded' : ''}" id="job-${job.id}">
+        <div class="jc-header" onclick="toggleJob('${job.id}')">
+          <svg class="jc-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+          <span class="jc-id">#${job.id}</span>
+          <span class="jc-name">${escapeHtml(job.name)}</span>
+          ${job.attempts_made > 0 ? `<span class="jc-attempts">${job.attempts_made} attempt${job.attempts_made !== 1 ? 's' : ''}</span>` : ''}
+          <span class="jc-time" title="${fmtTime(job.timestamp)}">${timeAgo(job.timestamp)}</span>
+          <div class="jc-actions">
+            ${!isReadOnly && job.status === 'failed' ? `<button class="btn-icon" title="Retry" onclick="event.stopPropagation(); retryJob('${job.id}')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1,4 1,10 7,10"/><path d="M3.51 15a9 9 0 105.64-11.36L1 10"/></svg>
+            </button>` : ''}
           </div>
-        </td>
-      </tr>
+        </div>
+        ${expanded ? renderJobBody(job, isReadOnly) : '<div class="jc-body"></div>'}
+      </div>
     `;
   }).join('');
+}
+
+function renderJobBody(job, isReadOnly) {
+  const dataStr = JSON.stringify(job.data, null, 2);
+  const optsStr = job.opts && Object.keys(job.opts).length ? JSON.stringify(job.opts, null, 2) : null;
+
+  return `
+    <div class="jc-body" style="display:block">
+      <div class="jc-meta">
+        <div class="jc-meta-item">
+          <div class="jc-meta-label">Status</div>
+          <div class="jc-meta-value"><span class="status-chip ${job.status}">${job.status}</span></div>
+        </div>
+        <div class="jc-meta-item">
+          <div class="jc-meta-label">Created</div>
+          <div class="jc-meta-value">${fmtTime(job.timestamp)}</div>
+        </div>
+        <div class="jc-meta-item">
+          <div class="jc-meta-label">Processed</div>
+          <div class="jc-meta-value">${fmtTime(job.processed_on)}</div>
+        </div>
+        <div class="jc-meta-item">
+          <div class="jc-meta-label">Finished</div>
+          <div class="jc-meta-value">${fmtTime(job.finished_on)}</div>
+        </div>
+      </div>
+
+      <div class="jc-section">
+        <div class="jc-section-title">
+          Data
+          <button class="copy-btn" onclick="copyToClipboard(\`${escapeHtml(dataStr.replace(/`/g, '\\`'))}\`)">Copy</button>
+        </div>
+        <div class="jc-json">${escapeHtml(dataStr)}</div>
+      </div>
+
+      ${optsStr ? `
+      <div class="jc-section">
+        <div class="jc-section-title">Options</div>
+        <div class="jc-json">${escapeHtml(optsStr)}</div>
+      </div>` : ''}
+
+      ${job.failed_reason ? `
+      <div class="jc-section">
+        <div class="jc-section-title">Error</div>
+        <div class="jc-stacktrace">${escapeHtml(job.failed_reason)}</div>
+      </div>` : ''}
+
+      ${job.stacktrace && job.stacktrace.length ? `
+      <div class="jc-section">
+        <div class="jc-section-title">Stacktrace</div>
+        <div class="jc-stacktrace">${escapeHtml(job.stacktrace.join('\n'))}</div>
+      </div>` : ''}
+
+      ${!isReadOnly && job.status === 'failed' ? `
+      <div class="jc-footer">
+        <button class="btn btn-sm btn-primary" onclick="retryJob('${job.id}')">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1,4 1,10 7,10"/><path d="M3.51 15a9 9 0 105.64-11.36L1 10"/></svg>Retry Job
+        </button>
+      </div>` : ''}
+    </div>
+  `;
+}
+
+function toggleJob(jobId) {
+  if (state.expandedJobs.has(jobId)) {
+    state.expandedJobs.delete(jobId);
+  } else {
+    state.expandedJobs.add(jobId);
+  }
+  renderJobCards();
 }
 
 // ── Pagination ───────────────────────────────────────────────────
 function renderPagination(queue) {
   const total = queue.counts[state.selectedStatus] || 0;
   const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
-  document.getElementById('pagination-info').textContent =
-    `Page ${state.page} of ${totalPages}  (${total} jobs)`;
+  document.getElementById('page-info').textContent = `Page ${state.page} of ${totalPages}`;
   document.getElementById('btn-prev').disabled = state.page <= 1;
   document.getElementById('btn-next').disabled = state.page >= totalPages;
 }
 
-// ── Bulk actions ─────────────────────────────────────────────────
-function renderBulkActions(queue) {
-  const ro = queue.read_only;
-  const isFailed = state.selectedStatus === 'failed';
-  document.getElementById('bulk-actions').innerHTML = !ro ? `
-    ${isFailed ? `<button class="btn btn-ghost btn-sm" onclick="retryAll()">↺ Retry All</button>` : ''}
-    <button class="btn btn-ghost btn-sm" onclick="cleanQueue()">🗑 Clean</button>
-  ` : '';
+// ── Confirm modal ────────────────────────────────────────────────
+let pendingAction = null;
+
+function confirmAction(message, action) {
+  document.getElementById('modal-body').textContent = message;
+  document.getElementById('modal-overlay').classList.add('open');
+  pendingAction = action;
 }
 
-// ── Job detail panel ─────────────────────────────────────────────
-function renderJobDetail(job) {
-  document.getElementById('detail-title').textContent = job.name;
-  document.getElementById('detail-id').textContent = `Job #${job.id}`;
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('open');
+  pendingAction = null;
+}
 
-  const statusChip = `<span class="status-chip ${job.status}">${job.status}</span>`;
+document.getElementById('modal-cancel').addEventListener('click', closeModal);
+document.getElementById('modal-close').addEventListener('click', closeModal);
+document.getElementById('modal-confirm').addEventListener('click', async () => {
+  closeModal();
+  if (pendingAction) await pendingAction();
+});
+document.getElementById('modal-overlay').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeModal();
+});
 
-  const body = document.getElementById('detail-body');
-  body.innerHTML = `
-    <div class="detail-section">
-      <h4>Status</h4>
-      ${statusChip}
-    </div>
+// ── Redis info modal ─────────────────────────────────────────────
+document.getElementById('btn-redis-info').addEventListener('click', async () => {
+  document.getElementById('redis-modal-overlay').classList.add('open');
+  const body = document.getElementById('redis-modal-body');
+  body.innerHTML = '<div class="loading-state"><div class="spinner"></div><span>Loading…</span></div>';
 
-    <div class="detail-section">
-      <h4>Metadata</h4>
-      <div class="detail-meta-grid">
-        <div class="meta-item">
-          <div class="meta-label">Created</div>
-          <div class="meta-value">${fmtTime(job.timestamp)}</div>
-        </div>
-        <div class="meta-item">
-          <div class="meta-label">Processed</div>
-          <div class="meta-value">${fmtTime(job.processed_on)}</div>
-        </div>
-        <div class="meta-item">
-          <div class="meta-label">Finished</div>
-          <div class="meta-value">${fmtTime(job.finished_on)}</div>
-        </div>
-        <div class="meta-item">
-          <div class="meta-label">Attempts</div>
-          <div class="meta-value">${job.attempts_made}</div>
-        </div>
+  try {
+    const stats = await api('/api/stats');
+    body.innerHTML = `
+      <div class="redis-grid">
+        <div class="redis-item"><div class="ri-label">Version</div><div class="ri-value">${stats.version}</div></div>
+        <div class="redis-item"><div class="ri-label">Mode</div><div class="ri-value">${stats.mode}</div></div>
+        <div class="redis-item"><div class="ri-label">Uptime</div><div class="ri-value">${stats.uptime_days}d</div></div>
+        <div class="redis-item"><div class="ri-label">Memory</div><div class="ri-value">${stats.used_memory_human}</div></div>
+        <div class="redis-item"><div class="ri-label">Clients</div><div class="ri-value">${stats.connected_clients}</div></div>
+        <div class="redis-item"><div class="ri-label">Blocked</div><div class="ri-value">${stats.blocked_clients}</div></div>
+        <div class="redis-item"><div class="ri-label">OS</div><div class="ri-value" style="font-size:11px">${stats.os}</div></div>
+        <div class="redis-item"><div class="ri-label">Commands</div><div class="ri-value">${Number(stats.total_commands_processed).toLocaleString()}</div></div>
       </div>
-    </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<p style="color:var(--failed)">Failed to load: ${err.message}</p>`;
+  }
+});
 
-    <div class="detail-section">
-      <h4>Job Data</h4>
-      <div class="code-block">${JSON.stringify(job.data, null, 2)}</div>
-    </div>
+document.getElementById('redis-modal-close').addEventListener('click', () => {
+  document.getElementById('redis-modal-overlay').classList.remove('open');
+});
+document.getElementById('redis-modal-overlay').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) document.getElementById('redis-modal-overlay').classList.remove('open');
+});
 
-    ${job.opts && Object.keys(job.opts).length ? `
-    <div class="detail-section">
-      <h4>Options</h4>
-      <div class="code-block">${JSON.stringify(job.opts, null, 2)}</div>
-    </div>` : ''}
-
-    ${job.failed_reason ? `
-    <div class="detail-section">
-      <h4>Failed Reason</h4>
-      <div class="stacktrace-block">${job.failed_reason}</div>
-    </div>` : ''}
-
-    ${job.stacktrace && job.stacktrace.length ? `
-    <div class="detail-section">
-      <h4>Stacktrace</h4>
-      <div class="stacktrace-block">${job.stacktrace.join('\n')}</div>
-    </div>` : ''}
-  `;
-
-  // Actions in footer
-  const queue = state.queues.find(q => q.name === state.selectedQueue);
-  body.insertAdjacentHTML('afterend', `
-    <div class="detail-actions">
-      ${!queue?.read_only && job.status === 'failed'
-        ? `<button class="btn btn-primary btn-sm" onclick="retryJob('${job.id}'); closeDetail()">↺ Retry</button>`
-        : ''}
-      <button class="btn btn-ghost btn-sm" onclick="closeDetail()">Close</button>
-    </div>
-  `);
-
-  // Open panel
-  document.getElementById('detail-panel').classList.add('open');
-  document.getElementById('detail-overlay').classList.add('open');
+// ── Copy to clipboard ────────────────────────────────────────────
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied to clipboard', 'success');
+  } catch {
+    toast('Failed to copy', 'error');
+  }
 }
 
-function closeDetail() {
-  document.getElementById('detail-panel').classList.remove('open');
-  document.getElementById('detail-overlay').classList.remove('open');
-  // Remove actions footer if present
-  const existing = document.querySelector('.detail-actions');
-  if (existing) existing.remove();
-}
-
-// ── SSE — live count updates ─────────────────────────────────────
+// ── SSE ──────────────────────────────────────────────────────────
 function startSSE() {
   const source = new EventSource(`${BASE}/api/events`);
 
   source.onopen = () => {
-    const dot = document.getElementById('redis-dot');
-    const label = document.getElementById('redis-label');
-    dot.className = 'redis-dot connected';
-    label.textContent = 'Redis connected';
+    document.getElementById('redis-dot').className = 'redis-dot connected';
+    document.getElementById('redis-label').textContent = 'Redis connected';
   };
 
   source.onmessage = (e) => {
     try {
-      const counts = JSON.parse(e.data);  // { queue_name: { waiting, active, ... } }
-      updateCountBadges(counts);
+      const counts = JSON.parse(e.data);
+      for (const [queueName, c] of Object.entries(counts)) {
+        const q = state.queues.find(x => x.name === queueName);
+        if (q) q.counts = { ...q.counts, ...c };
+      }
+      renderSidebar(document.getElementById('queue-search').value);
+      if (state.selectedQueue) {
+        const sq = state.queues.find(q => q.name === state.selectedQueue);
+        if (sq) {
+          updateStatusTabs(sq);
+          renderProgressBar(sq);
+        }
+      }
     } catch {}
   };
 
   source.onerror = () => {
-    const dot = document.getElementById('redis-dot');
-    const label = document.getElementById('redis-label');
-    dot.className = 'redis-dot error';
-    label.textContent = 'Connection lost';
+    document.getElementById('redis-dot').className = 'redis-dot error';
+    document.getElementById('redis-label').textContent = 'Disconnected';
   };
-}
-
-function updateCountBadges(allCounts) {
-  // Update sidebar badges
-  for (const [queueName, counts] of Object.entries(allCounts)) {
-    // Find the queue in state and update counts
-    const q = state.queues.find(x => x.name === queueName);
-    if (q) {
-      q.counts = { ...q.counts, ...counts };
-    }
-
-    // Update individual badge elements with pop animation
-    for (const [status, count] of Object.entries(counts)) {
-      const key = `${queueName}-${status}`;
-      const badge = document.querySelector(`[data-key="${key}"]`);
-      if (badge && parseInt(badge.textContent) !== count) {
-        badge.textContent = count;
-        badge.classList.add('pop');
-        setTimeout(() => badge.classList.remove('pop'), 200);
-      }
-
-      // Update count pill if this is the selected queue
-      if (queueName === state.selectedQueue) {
-        const pill = document.getElementById(`pill-${status}`);
-        if (pill) pill.textContent = count;
-      }
-    }
-  }
 }
 
 // ── Actions ──────────────────────────────────────────────────────
@@ -350,20 +431,23 @@ async function selectQueue(name) {
   state.selectedQueue = name;
   state.selectedStatus = 'waiting';
   state.page = 1;
+  state.expandedJobs.clear();
 
   document.getElementById('empty-state').style.display = 'none';
-  document.getElementById('queue-panel').style.display = 'flex';
-  document.getElementById('queue-panel').style.flexDirection = 'column';
+  const panel = document.getElementById('queue-panel');
+  panel.style.display = 'flex';
 
-  renderSidebar();
-  updateTabBar();
+  renderSidebar(document.getElementById('queue-search').value);
   await loadQueueData();
+
+  // Close sidebar on mobile
+  document.getElementById('sidebar').classList.remove('open');
 }
 
 async function selectTab(status) {
   state.selectedStatus = status;
   state.page = 1;
-  updateTabBar();
+  state.expandedJobs.clear();
   await loadQueueData();
 }
 
@@ -374,46 +458,33 @@ async function loadQueueData() {
       `/api/queues/${state.selectedQueue}?status=${state.selectedStatus}&page=${state.page}&page_size=${state.pageSize}`
     );
     state.jobs = data.jobs;
-    renderPanelHeader(data.queue);
-    renderCountPills(data.queue);
-    renderBulkActions(data.queue);
-    renderJobTable();
+    renderQueueHeader(data.queue);
+    renderProgressBar(data.queue);
+    updateStatusTabs(data.queue);
+    renderToolbar(data.queue);
+    renderJobCards();
     renderPagination(data.queue);
   } catch (err) {
-    toast(`Error loading jobs: ${err.message}`, 'error');
-  }
-}
-
-async function openJob(jobId) {
-  try {
-    const job = await api(`/api/queues/${state.selectedQueue}/${jobId}`);
-    state.selectedJob = job;
-    renderJobDetail(job);
-  } catch (err) {
-    toast(`Could not load job: ${err.message}`, 'error');
+    toast(`Error: ${err.message}`, 'error');
   }
 }
 
 async function pauseQueue(name) {
   try {
     await api(`/api/queues/${name}/pause`, { method: 'POST' });
-    toast(`Queue "${name}" paused`, 'success');
+    toast(`"${name}" paused`, 'success');
     await refreshQueues();
     await loadQueueData();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function resumeQueue(name) {
   try {
     await api(`/api/queues/${name}/resume`, { method: 'POST' });
-    toast(`Queue "${name}" resumed`, 'success');
+    toast(`"${name}" resumed`, 'success');
     await refreshQueues();
     await loadQueueData();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function retryJob(jobId) {
@@ -421,9 +492,7 @@ async function retryJob(jobId) {
     await api(`/api/queues/${state.selectedQueue}/${jobId}/retry`, { method: 'POST' });
     toast('Job queued for retry', 'success');
     await loadQueueData();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function retryAll() {
@@ -431,9 +500,7 @@ async function retryAll() {
     await api(`/api/queues/${state.selectedQueue}/retry-all`, { method: 'POST' });
     toast('All failed jobs queued for retry', 'success');
     await loadQueueData();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function cleanQueue() {
@@ -441,52 +508,47 @@ async function cleanQueue() {
     await api(`/api/queues/${state.selectedQueue}/clean/${state.selectedStatus}`, { method: 'POST' });
     toast(`Cleaned ${state.selectedStatus} jobs`, 'success');
     await loadQueueData();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function refreshQueues() {
   try {
     state.queues = await api('/api/queues');
-    renderSidebar();
+    renderSidebar(document.getElementById('queue-search').value);
   } catch {}
 }
 
-// ── Pagination events ────────────────────────────────────────────
+// ── Event listeners ──────────────────────────────────────────────
 document.getElementById('btn-prev').addEventListener('click', () => {
-  if (state.page > 1) { state.page--; loadQueueData(); }
+  if (state.page > 1) { state.page--; state.expandedJobs.clear(); loadQueueData(); }
 });
 
 document.getElementById('btn-next').addEventListener('click', () => {
-  state.page++; loadQueueData();
+  state.page++; state.expandedJobs.clear(); loadQueueData();
 });
 
-// ── Tab events ───────────────────────────────────────────────────
-document.querySelectorAll('.tab').forEach(tab => {
+document.querySelectorAll('.status-tab').forEach(tab => {
   tab.addEventListener('click', () => selectTab(tab.dataset.status));
 });
 
-// ── Detail overlay click to close ───────────────────────────────
-document.getElementById('detail-overlay').addEventListener('click', closeDetail);
-document.getElementById('btn-close-detail').addEventListener('click', closeDetail);
+document.getElementById('queue-search').addEventListener('input', (e) => {
+  renderSidebar(e.target.value);
+});
+
+document.getElementById('sidebar-toggle').addEventListener('click', () => {
+  document.getElementById('sidebar').classList.toggle('open');
+});
 
 // ── Init ─────────────────────────────────────────────────────────
 async function init() {
   try {
     state.queues = await api('/api/queues');
     renderSidebar();
-
-    // Auto-select first queue if available
-    if (state.queues.length) {
-      await selectQueue(state.queues[0].name);
-    }
+    if (state.queues.length) await selectQueue(state.queues[0].name);
   } catch (err) {
     document.getElementById('queue-list').innerHTML =
-      `<div class="loading-state"><span style="color:var(--failed)">Failed to load: ${err.message}</span></div>`;
+      `<div class="loading-state"><span style="color:var(--failed)">Failed: ${err.message}</span></div>`;
   }
-
-  // Start SSE live updates
   startSSE();
 }
 
