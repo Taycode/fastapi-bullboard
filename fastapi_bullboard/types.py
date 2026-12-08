@@ -39,6 +39,8 @@ class QueueJob(BaseModel):
     failed_reason: str | None
     stacktrace: list[str]
     opts: dict[str, Any]
+    returnvalue: Any = None      # what the worker returned (completed jobs)
+    delay: int = 0               # ms after `timestamp` that a delayed job becomes runnable
 
     model_config = {"populate_by_name": True}
 
