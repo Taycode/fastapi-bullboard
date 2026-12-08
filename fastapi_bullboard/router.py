@@ -37,7 +37,12 @@ def build_router() -> APIRouter:
         return templates.TemplateResponse(
             request,
             "index.html",
-            {"title": request.app.state.title},
+            {
+                "title": request.app.state.title,
+                # Where the board is mounted (e.g. "/admin/queues"), so asset and API
+                # URLs work no matter how deep the page URL is.
+                "base": request.scope.get("root_path", "").rstrip("/"),
+            },
         )
 
     # ------------------------------------------------------------------ #

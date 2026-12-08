@@ -13,10 +13,8 @@ const state = {
   expandedJobs: new Set(),
 };
 
-const BASE = (() => {
-  const path = window.location.pathname.replace(/\/$/, '');
-  return path.replace(/\/queue\/[^/]+\/[^/]+$/, '').replace(/\/queue\/[^/]+$/, '');
-})();
+// Mount path, injected by the server into index.html
+const BASE = window.BULLBOARD_BASE;
 
 // ── API ──────────────────────────────────────────────────────────
 async function api(path, opts = {}) {
