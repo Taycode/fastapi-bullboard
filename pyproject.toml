@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastapi-bullboard"
-version = "0.1.0"
+version = "0.2.0"
 description = "A BullMQ queue monitoring dashboard for FastAPI — mountable, real-time, beautiful."
 readme = "README.md"
 license = { text = "MIT" }
