@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "A BullMQ queue monitoring dashboard for FastAPI — mountable, real-time, beautiful."
 readme = "README.md"
 license = { text = "MIT" }
+authors = [{ name = "Abdulmateen Tairu" }]
 requires-python = ">=3.10"
 keywords = ["fastapi", "bullmq", "queue", "dashboard", "monitoring", "redis"]
 classifiers = [
@@ -19,12 +20,13 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries",
     "Topic :: System :: Monitoring",
 ]
 dependencies = [
-    "fastapi>=0.100.0",
-    "bullmq>=2.0.0",
+    "fastapi>=0.108.0",  # oldest tested: TemplateResponse(request, ...) signature
+    "bullmq>=2.19.3",  # oldest tested: Queue.get_workers_count
     "jinja2>=3.1.0",
     "python-multipart>=0.0.6",
 ]
@@ -38,9 +40,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/taycode/fastapi-bullboard"
-Repository = "https://github.com/taycode/fastapi-bullboard"
-"Bug Tracker" = "https://github.com/taycode/fastapi-bullboard/issues"
+Homepage = "https://github.com/Taycode/fastapi-bullboard"
+Repository = "https://github.com/Taycode/fastapi-bullboard"
+"Bug Tracker" = "https://github.com/Taycode/fastapi-bullboard/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -48,3 +50,8 @@ include = ["fastapi_bullboard*"]
 
 [tool.setuptools.package-data]
 "fastapi_bullboard" = ["static/**/*", "templates/**/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
