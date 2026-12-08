@@ -64,6 +64,8 @@ def _serialize_job(job: Job, status: JobStatus) -> QueueJob:
         failed_reason=_clean_failed_reason(getattr(job, "failedReason", None)),
         stacktrace=job.stacktrace if hasattr(job, "stacktrace") and job.stacktrace else [],
         opts=job.opts or {},
+        returnvalue=getattr(job, "returnvalue", None),
+        delay=getattr(job, "delay", 0) or 0,
     )
 
 

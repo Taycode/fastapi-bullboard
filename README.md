@@ -6,6 +6,8 @@
 [![Python](https://img.shields.io/pypi/pyversions/fastapi-bullboard)](https://pypi.org/project/fastapi-bullboard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
+![A queue's failed jobs with the error shown in each row, and one job's details open beside the list](https://raw.githubusercontent.com/Taycode/fastapi-bullboard/master/docs/screenshot.png)
+
 ---
 
 ## What is this?
@@ -58,7 +60,9 @@ Then visit `http://localhost:8000/admin/queues` to see the dashboard.
 - ⏸️ Pause and resume queues
 - 📡 Live updates via Server-Sent Events (SSE)
 - 🔒 Read-only mode per queue
-- 🌙 Beautiful dark-mode UI
+- 🌗 Light and dark themes (follows your system)
+- 🔗 Every view has a URL: share a link straight to a failed job
+- ⌨️ Keyboard: `/` filter queues, `j`/`k` move through jobs, `Enter` open, `Esc` close, `r` retry
 
 ---
 
