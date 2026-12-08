@@ -2,6 +2,8 @@
 
 > A BullMQ queue monitoring dashboard for FastAPI — mountable, real-time, and beautiful.
 
+![fastapi-bullboard dashboard showing queues, job counts and a failed job's details](https://raw.githubusercontent.com/Taycode/fastapi-bullboard/master/docs/screenshot.png)
+
 [![PyPI version](https://badge.fury.io/py/fastapi-bullboard.svg)](https://pypi.org/project/fastapi-bullboard/)
 [![Python](https://img.shields.io/pypi/pyversions/fastapi-bullboard)](https://pypi.org/project/fastapi-bullboard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
