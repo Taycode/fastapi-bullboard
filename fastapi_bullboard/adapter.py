@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from typing import TYPE_CHECKING
 
 from bullmq import Job, Queue
@@ -33,6 +35,20 @@ LISTABLE_STATUSES = [
 ]
 
 
+def _clean_failed_reason(reason: str | None) -> str | None:
+    """
+    The Python bullmq worker stores the failure message JSON-encoded ('"boom"'),
+    the Node worker stores it plain ('boom'). Show both the same way.
+    """
+    if not reason:
+        return reason
+    try:
+        decoded = json.loads(reason)
+    except ValueError:
+        return reason
+    return decoded if isinstance(decoded, str) else reason
+
+
 def _serialize_job(job: Job, status: JobStatus) -> QueueJob:
     """Convert a bullmq Job object to our QueueJob model."""
     return QueueJob(
@@ -45,7 +61,7 @@ def _serialize_job(job: Job, status: JobStatus) -> QueueJob:
         timestamp=job.timestamp or 0,
         processed_on=job.processedOn,
         finished_on=job.finishedOn,
-        failed_reason=job.failedReason if hasattr(job, "failedReason") else None,
+        failed_reason=_clean_failed_reason(getattr(job, "failedReason", None)),
         stacktrace=job.stacktrace if hasattr(job, "stacktrace") and job.stacktrace else [],
         opts=job.opts or {},
     )

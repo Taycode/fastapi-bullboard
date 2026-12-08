@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Sequence
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +31,7 @@ class BullBoard:
                 BullMQAdapter(Queue("payments"), read_only=True),
             ],
             title="My App Queues",
+            dependencies=[Depends(require_admin)],  # optional auth
         )
         app.mount("/admin/queues", board.app)
     """
@@ -39,9 +41,13 @@ class BullBoard:
         queues: list[BullMQAdapter] | None = None,
         *,
         title: str = "BullMQ Dashboard",
+        dependencies: Sequence[Any] | None = None,
     ) -> None:
         self._queues: dict[str, BullMQAdapter] = {}
         self.title = title
+        # FastAPI dependencies (e.g. [Depends(require_admin)]) run before every
+        # dashboard page and API call. app.mount() can't take dependencies itself.
+        self.dependencies = list(dependencies or [])
 
         for adapter in queues or []:
             self.add_queue(adapter)
@@ -92,6 +98,6 @@ class BullBoard:
         sub_app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
         # Include the API + UI router
-        sub_app.include_router(build_router())
+        sub_app.include_router(build_router(), dependencies=self.dependencies)
 
         return sub_app
